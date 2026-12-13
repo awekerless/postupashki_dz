@@ -27,11 +27,15 @@ func (s *Semaphore) Acquire() {
 }
 
 func (s *Semaphore) TryAcquire() bool {
-	cur := atomic.LoadUint32(&s.permits)
-	if cur == 0 {
-		return false
+	for {
+		cur := atomic.LoadUint32(&s.permits)
+		if cur == 0 {
+			return false
+		}
+		if atomic.CompareAndSwapUint32(&s.permits, cur, cur-1) {
+			return true
+		}
 	}
-	return atomic.CompareAndSwapUint32(&s.permits, cur, cur-1)
 }
 
 func (s *Semaphore) Release() {
@@ -40,5 +44,5 @@ func (s *Semaphore) Release() {
 }
 
 func (s *Semaphore) Available() int {
-	return int(s.permits)
+	return int(atomic.LoadUint32(&s.permits))
 }

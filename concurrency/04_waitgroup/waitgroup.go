@@ -10,19 +10,17 @@ type WaitGroup struct {
 }
 
 func (wg *WaitGroup) Add(delta int) {
-	atomic.AddUint32(&wg.count, uint32(delta))
-}
-
-func (wg *WaitGroup) Done() {
-	delta := -1
-	cur := atomic.LoadUint32(&wg.count)
-	new := atomic.AddUint32(&wg.count, uint32(delta))
-	if new > cur {
+	new := int32(atomic.AddUint32(&wg.count, uint32(delta)))
+	if new < 0 {
 		panic("a")
 	}
 	if new == 0 {
 		futex.WakeAll(&wg.count)
 	}
+}
+
+func (wg *WaitGroup) Done() {
+	wg.Add(-1)
 }
 
 func (wg *WaitGroup) Wait() {
