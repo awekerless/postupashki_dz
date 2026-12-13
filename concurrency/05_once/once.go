@@ -18,22 +18,17 @@ type Once struct {
 func (o *Once) Do(f func()) {
 	if atomic.CompareAndSwapUint32(&o.state, no_one_do, some_one_do) {
 		defer func() {
-			if r := recover(); r != nil {
-				atomic.StoreUint32(&o.state, done)
-				return
-			}
+			atomic.StoreUint32(&o.state, done)
+			futex.WakeAll(&o.state)
 		}()
 		f()
-		atomic.StoreUint32(&o.state, done)
+		return
 	}
 	for {
-		if atomic.LoadUint32(&o.state) == some_one_do {
-			futex.Wait(&o.state, some_one_do)
-		}
 		if atomic.LoadUint32(&o.state) == done {
-			futex.WakeAll(&o.state)
 			return
 		}
+		futex.Wait(&o.state, some_one_do)
 	}
 }
 

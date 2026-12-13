@@ -36,8 +36,8 @@ type TTAS struct {
 }
 
 func (s *TTAS) Lock() {
-	for {
-		if !s.locked.Swap(true) {
+	for !s.locked.Load() {
+		if s.locked.CompareAndSwap(false, true) {
 			return
 		}
 	}
