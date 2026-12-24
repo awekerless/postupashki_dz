@@ -12,10 +12,16 @@ def parse_ip(addr: str):
     print('broadcast', ipv4_network.broadcast_address if prefix < 31 else 'none')
     print('netmask', ipv4_network.netmask)
     print('prefix', prefix)
-    hosts = list(ipv4_network.hosts()) if prefix != 0 else ['0.0.0.1', '255.255.255.254']
-    l_hosts = len(hosts) if prefix != 0 else 2**32 - 2
-    print('first', hosts[0])
-    print('last', hosts[-1])
+    if prefix >= 31:
+        first = ipv4_network.network_address
+        last = ipv4_network.broadcast_address
+        l_hosts = 2 if prefix == 31 else 1
+    else:
+        first = ipv4_network.network_address + 1
+        last = ipv4_network.broadcast_address - 1
+        l_hosts = ipv4_network.num_addresses - 2
+    print('first', first)
+    print('last', last)
     print('hosts', l_hosts)
 
 

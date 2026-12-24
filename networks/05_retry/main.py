@@ -15,13 +15,13 @@ if __name__ == '__main__':
     args = parser.parse_args()
 
     is_failure = True
-    response = None
     for i in range(1, args.max_attempts + 1):
+        response = None
         retry = False
         status = True
         text = ''
         try:
-            response = requests.request(method=args.method, url=args.address, timeout=5, headers={'Idempotency-Key': args.idempotency_key})
+            response = requests.request(method=args.method, url=args.address, timeout=5, headers={'Idempotency-Key': args.idempotency_key}, allow_redirects=False)
         except Exception as e:
             retry = True
             status = False
@@ -42,9 +42,11 @@ if __name__ == '__main__':
             print('result', 'success', 'attempts', i)
             is_failure = False
             break
+        if response is not None and response.status_code in [400, 401, 403, 404, 422]:
+            break
 
         if retry and i < args.max_attempts:
-            sleep_ms = random.randint(0, min(2000, 200 * 2**(i - 1)))
+            sleep_ms = random.randint(0, min(2000, 200 * 2**i))
             if response is not None and response.headers.get('Retry-After', ''):
                 sleep_ms = int(response.headers['Retry-After']) * 1000
             print('sleep_ms', sleep_ms)

@@ -61,7 +61,7 @@ def read_dns_name(packet: str, offset_len: int) -> tuple[str, int]:
     return '.'.join(labels) + '.', step
 
 
-def read_answer(answer: str, question_len: int, cache_key: str, cache: dict[str, str]) -> tuple[bool, str]:
+def read_answer(answer: str, question_len: int, cache_key: tuple[str, str], cache: dict[str, str]) -> tuple[bool, str]:
     packet = answer
     print('id', answer[:BYTE* 2])
     if answer[:BYTE * 2] != '1111':
@@ -74,7 +74,7 @@ def read_answer(answer: str, question_len: int, cache_key: str, cache: dict[str,
     if status in ERR_CODES:
         status = ERR_CODES[status]
     else:
-        status = f'RCODE{int(status, 16)}'
+        status = f'EER_CODE{int(status, 16)}'
 
     qanser = int(answer[BYTE * 6: BYTE * 8], 16)
     offset_bytes = 12 + question_len
@@ -89,7 +89,7 @@ def read_answer(answer: str, question_len: int, cache_key: str, cache: dict[str,
         answer = answer[name_len * BYTE:]
         offset_bytes += name_len
 
-        atype = INT_TYPE_CODES.get(int(answer[:BYTE * 2], 16), f'RCODE{int(answer[:BYTE * 2], 16)}')
+        atype = INT_TYPE_CODES.get(int(answer[:BYTE * 2], 16), f'EER_CODE{int(answer[:BYTE * 2], 16)}')
         ttl = int(answer[BYTE * 4: BYTE * 8], 16)
         rdlength = int(answer[BYTE * 8: BYTE * 10], 16)
         print(atype, ttl, rdlength)
@@ -98,8 +98,12 @@ def read_answer(answer: str, question_len: int, cache_key: str, cache: dict[str,
         rdata_offset_bytes = offset_bytes + 10
         rdata = answer[BYTE * 10: (rdlength + 10) * BYTE]
 
+        skip_error = False
         if atype in ['A', 'AAAA']:
-            a = f'answer {atype} {ipaddress.ip_address(int(rdata, 16))} {ttl}'
+            if len(rdata) // BYTE == 4:
+                a = f'answer {atype} {ipaddress.IPv4Address(int(rdata, 16))} {ttl}'
+            elif len(rdata) // BYTE == 16:
+                a = f'answer {atype} {ipaddress.IPv6Address(int(rdata, 16))} {ttl}'
         elif atype in ['NS', 'CNAME']:
             cname, _ = read_dns_name(packet, rdata_offset_bytes)
             a = f'answer {atype} {cname} {ttl}'
@@ -115,19 +119,28 @@ def read_answer(answer: str, question_len: int, cache_key: str, cache: dict[str,
             cname, _ = read_dns_name(packet, rdata_offset_bytes + 2)
             a = f'answer {atype} {int(priority, 16)} {cname} {ttl}'
         else:
-            print('answer', atype, rdata, ttl)
+            skip_error = True
 
         answer = answer[BYTE * 10 + rdlength * BYTE:]
         offset_bytes += 10 + rdlength
+
+        if skip_error:
+            continue
 
         print(a)
 
         answers.append(a)
 
-    if status == 'NOERROR' and min_ttl > 0:
+    if status == 'NOERROR' and len(answers) > 0 and  min_ttl > 0:
         cache[cache_key] = {'ttl': min_ttl + time.monotonic(), 'answer': answers}
 
     return True, f'status {status}'
+
+
+def handle_timeout() -> None:
+    print('status TIMEOUT')
+    print('end')
+    sys.exit(1)
 
 
 if __name__ == '__main__':
@@ -137,8 +150,6 @@ if __name__ == '__main__':
     args = parser.parse_args()
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    timeout = time.monotonic() + 5.0
-    sock.settimeout(5.0)
 
     cached = {}
 
@@ -148,10 +159,10 @@ if __name__ == '__main__':
             continue
 
         name, qtype = request.split()
+        q_str = (name.lower(), qtype)
 
-        q_str = f'query {name} {qtype}'
-        print(q_str)
-        q, quest = build_question(name, qtype)
+        print(f'query {name} {qtype}')
+
         if q_str in cached.keys():
             if cached[q_str]['ttl'] - time.monotonic() > 0:
                 print('\n'.join(cached[q_str]['answer']))
@@ -159,23 +170,23 @@ if __name__ == '__main__':
                 print('end')
                 continue
 
+        q, quest = build_question(name, qtype)
+        timeout = time.monotonic() + 5.0
         sock.sendto(q, (args.server, args.port))
 
         while True:
             remain_time = timeout - time.monotonic()
             if remain_time <= 0:
-                print('status', 'TIMEOUT')
-                break
+                handle_timeout()
 
+            sock.settimeout(remain_time)
             try:
                 data, _ = sock.recvfrom(4096)
-                c, status = read_answer(binascii.hexlify(data).decode('utf-8'), quest, q_str, cached)
-                if c:
-                    print(status)
-                    break
-
             except Exception as e:
-                print('status', 'TIMEOUT')
-                sys.exit(1)
+                handle_timeout()
+            c, status = read_answer(binascii.hexlify(data).decode('utf-8'), quest, q_str, cached)
+            if c:
+                print(status)
+                break
 
         print('end')
